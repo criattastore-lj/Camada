@@ -113,6 +113,47 @@ As atualizações chegam sozinhas: quando você publica uma versão nova, ela va
    - A conta de desenvolvedor do Google custa US$ 25, uma vez só.
    - O conteúdo continua sendo o mesmo site: atualizou o site, atualizou o app.
 
+## 8. Loja online (site da loja)
+
+O Camada publica sozinho um site com departamentos, carrinho e pedido confirmado pelo WhatsApp. O endereço é o do app com `/loja/` no final:
+
+**https://criattastore-lj.github.io/Camada/loja/**
+
+### Ativar uma vez no Supabase
+
+1. Abra **SQL Editor → New query**. Se o navegador estiver traduzindo a página, desligue a tradução antes.
+2. Cole todo o conteúdo do arquivo `loja.sql` e clique em **Run**. Pode rodar de novo sem perder nada.
+
+Isso cria duas funções: uma entrega para o site só o catálogo publicado e a outra registra os pedidos e os projetos como encomenda no Camada.
+
+### Montar a loja
+
+No Camada, entre como Gestão e abra **Loja online**:
+
+- **Ajustes da loja:** WhatsApp que recebe os pedidos, PIX, textos da página inicial, logo, cor do site, formas de entrega e prazo de produção. Desligue "Loja recebendo pedidos" nas férias.
+- **Departamentos:** vitrines com foto de capa, como "Promoções de Natal". Escolha os produtos de cada uma e a ordem em que aparecem.
+- **Produtos no site:** ligue ou desligue cada produto. Em **Editar** você fixa um preço para o site, cria um preço promocional, escreve a descrição e põe um selo ("Novidade", "Promoção"…).
+
+O que você muda aparece no site em segundos. O site também se atualiza quando muda o estoque de peças prontas ou o custo, sempre que alguém da Gestão está com o Camada aberto.
+
+### Como chega um pedido
+
+1. O cliente monta o carrinho, preenche nome, WhatsApp e entrega e toca em **Confirmar pedido**.
+2. O pedido ganha um número (#1001, #1002…) e entra em **Pedidos** como orçamento, com canal Site. O cliente manda a ficha pronta para o WhatsApp da loja.
+3. O Camada avisa na hora (Avisos e Mensagens) e mostra o que já está pronto e o que precisa produzir.
+4. Em **Enviar PIX no WhatsApp**, você confere, soma o frete se houver, manda o resumo e depois o código PIX copia e cola numa mensagem separada.
+5. Quando o pagamento cair, toque em **Pagamento recebido**: o pedido vira encomenda confirmada e a produção recebe o aviso.
+
+Os **projetos** (pedidos de orçamento da área "Criar meu projeto") entram em **Pedidos › Leads e orçamentos**, com tudo o que o cliente escreveu. As fotos de referência ele manda direto no WhatsApp.
+
+Para ser avisado mesmo com o Camada em segundo plano, abra **Loja online › Ajustes da loja › Ligar avisos neste aparelho**.
+
+### Segurança da loja
+
+- Quem visita o site não lê a tabela do Camada: só recebe o catálogo publicado (nome, foto, preço de venda, cores e departamentos). Custos, margens, PIX e clientes não saem do banco.
+- O preço de cada item é conferido no banco a partir do catálogo publicado. Mudar o preço no navegador não adianta.
+- Há limite de envios por WhatsApp e por hora, e um campo invisível que barra robôs.
+
 ## Como funciona o tempo real
 
 - Cada registro salvo vai para a tabela `docs` do Supabase.
@@ -149,6 +190,12 @@ icon-*.png             ícones do app
 .nojekyll              avisa o GitHub Pages para publicar os arquivos como estão
 supabase/schema.sql    banco, regras de acesso, tempo real e fotos
 supabase/contas.sql    libera as contas Admin e Vendas
+loja.sql               funções da loja online (rodar uma vez no SQL Editor)
+loja/index.html        o site da loja (catálogo, carrinho, projeto e confirmação)
+loja/marca.png         logo da Criatta no topo e no rodapé do site
+loja/favicon.png       ícone da aba do navegador
+loja/icone-180.png     ícone quando o cliente salva o site na tela do celular
+loja/logo-criatta.jpg  imagem que aparece quando o link da loja é compartilhado
 ```
 
 Login por usuário: quem digita "Vendas" entra com a conta vendas@criatta.app. Contas criadas assim não recebem e-mail; para trocar a senha, use Authentication → Users no Supabase.
