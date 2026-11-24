@@ -132,9 +132,9 @@ No Camada, entre como Gestão e abra **Loja online**:
 
 - **Ajustes da loja:** WhatsApp que recebe os pedidos, PIX, textos da página inicial, logo, cor do site, formas de entrega e prazo de produção. Desligue "Loja recebendo pedidos" nas férias.
 - **Departamentos:** vitrines com foto de capa, como "Promoções de Natal". Escolha os produtos de cada uma e a ordem em que aparecem.
-- **Produtos no site:** ligue ou desligue cada produto. Em **Editar** você fixa um preço para o site, cria um preço promocional, escreve a descrição e põe um selo ("Novidade", "Promoção"…).
+- **Produtos no site:** ligue ou desligue cada produto. O preço fica travado: ao ligar, entra o preço sugerido do dia (custo + margem) e ele só muda quando você editar. Se o custo mudar, o Camada mostra o novo sugerido no produto. Em **Editar** você muda o preço, cria um preço promocional, escreve a descrição e põe um selo ("Novidade", "Promoção"…).
 
-O que você muda aparece no site em segundos. O site também se atualiza quando muda o estoque de peças prontas ou o custo, sempre que alguém da Gestão está com o Camada aberto.
+O que você muda aparece no site em segundos. O site também se atualiza sozinho quando muda o estoque de peças prontas ou as cores disponíveis, sempre que alguém da Gestão está com o Camada aberto. Preço não muda sozinho.
 
 ### Como chega um pedido
 
@@ -167,7 +167,7 @@ Para ser avisado mesmo com o Camada em segundo plano, abra **Loja online › Aju
 - **Supabase grátis:** 500 MB de banco, 1 GB de fotos e 200 conexões em tempo real ao mesmo tempo. Sobra muito para uma equipe pequena.
 - **Pausa por falta de uso:** o projeto gratuito **pausa depois de 7 dias sem nenhum acesso**. Os dados não se perdem: é só entrar no painel do Supabase e clicar em *Restore*. Com uso diário, isso não acontece. O plano Pro (US$ 25/mês) não pausa e tem backup diário automático.
 - **Netlify e Vercel grátis:** suficiente.
-- **Backup:** use **Ajustes → Exportar backup** de vez em quando, por exemplo toda semana.
+- **Backup:** use **Ajustes → Exportar backup** de vez em quando, por exemplo toda semana. O arquivo leva também a configuração da loja (departamentos, preços do site e PIX). As fotos ficam no Supabase e não vão no arquivo.
 
 ## Segurança
 

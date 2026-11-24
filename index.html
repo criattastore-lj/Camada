@@ -536,7 +536,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     return '<div class="card onboard"><h1>Aguardando aprovação</h1><p class="hint" style="font-size:14px">Sua conta foi criada. Peça para a gestão abrir <b>Equipe</b> no app e aprovar seu acesso. Esta tela atualiza sozinha quando for aprovado.</p><button class="btn" id="l-logout">Sair</button></div>';
   }
   // Backup: exportar e importar todos os dados
-  function backupData() { const o = { app: 'camada-operacoes', version: 1, exportedAt: new Date().toISOString(), settings: S.settings }; COLLS.forEach((c) => { if (c !== 'members') o[c] = S[c]; }); return o; }
+  function backupData() { const o = { app: 'camada-operacoes', version: 1, exportedAt: new Date().toISOString(), settings: S.settings, siteCfg: S.siteCfg }; COLLS.forEach((c) => { if (c !== 'members') o[c] = S[c]; }); return o; }
   async function exportBackup() {
     const blob = new Blob([JSON.stringify(backupData(), null, 1)], { type: 'application/json' }), name = 'camada-backup-' + today() + '.json';
     let dl = null; try { dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null; } catch (e) { dl = null; }
@@ -547,16 +547,18 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     let o; try { o = JSON.parse(await file.text()); } catch (e) { toast('Arquivo inválido'); return; }
     if (!o || o.app !== 'camada-operacoes') { toast('Este arquivo não é um backup da Camada'); return; }
     const n = COLLS.reduce((a, c) => a + ((o[c] || []).length || 0), 0);
-    if (!(await confirmDlg('Importar ' + n + ' registro(s)?', 'Registros com o mesmo código são substituídos; os demais continuam. Dados de produtos, filamentos, vendas, encomendas e ajustes entram para toda a equipe.', 'Importar'))) return;
+    if (!(await confirmDlg('Importar ' + n + ' registro(s)?', 'Registros com o mesmo código são substituídos; os demais continuam. Dados de produtos, filamentos, vendas, encomendas, ajustes e a configuração da loja entram para toda a equipe.', 'Importar'))) return;
     if (mode === 'cloud') {
       const rows = []; COLLS.forEach((c) => { if (c === 'members') return; (o[c] || []).forEach((d) => { const body = Object.assign({}, d); delete body.id; if (d.id) rows.push({ id: d.id, coll: c, data: body, updated_by: ME.id }); }); });
       if (o.settings) rows.push({ id: 'settings', coll: 'config', data: o.settings, updated_by: ME.id });
+      if (o.siteCfg) rows.push({ id: 'site_config', coll: 'site', data: o.siteCfg, updated_by: ME.id });
       for (let i = 0; i < rows.length; i += 400) { const { error } = await sb.from('docs').upsert(rows.slice(i, i + 400)); if (error) { toast('Falhou no meio da importação: ' + error.message); return; } }
       await loadDocs();
     } else if (mode === 'db') {
       for (const c of COLLS) { if (c === 'members') continue; for (const d of o[c] || []) { if (d.id) await saveDoc(c, d); } }
       if (o.settings) await saveSettings(o.settings);
-    } else { COLLS.forEach((c) => { if (c === 'members') return; (o[c] || []).forEach((d) => d.id && localPut(c, d)); }); if (o.settings) S.settings = o.settings; localSave(); render(); }
+      if (o.siteCfg) { try { await db.doc('config/site').set(o.siteCfg); } catch (e) { toast('A configuração da loja não foi importada'); } }
+    } else { COLLS.forEach((c) => { if (c === 'members') return; (o[c] || []).forEach((d) => d.id && localPut(c, d)); }); if (o.settings) S.settings = o.settings; if (o.siteCfg) S.siteCfg = o.siteCfg; localSave(); render(); }
     toast('Backup importado');
   }
   // Instalação do app no celular
@@ -813,16 +815,22 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   const firstName = (s) => String(s || '').trim().split(/\s+/)[0] || '';
   const isUrl = (v) => /^https?:\/\//.test(String(v || ''));
   function siteAutoPrice(p) { const m = p.margin !== undefined && p.margin !== '' ? num(p.margin) : num(set().margin); const r = suggest(productCost(p).total, m, 'site', 0); return r ? r.price : 0; }
+  // O preço do site é sempre o que está gravado na loja: não acompanha o custo sozinho.
+  // O automático (siteAutoPrice) é só a sugestão mostrada no Camada.
   function sitePriceOf(p, sp) {
     sp = sp || siteCfg().products[p.id] || {};
-    const fixed = num(sp.price) > 0, price = fixed ? round2(sp.price) : siteAutoPrice(p);
-    return { price, promo: num(sp.promo) > 0 && num(sp.promo) < price ? round2(sp.promo) : null, auto: !fixed };
+    const price = num(sp.price) > 0 ? round2(sp.price) : 0;
+    return { price, promo: price && num(sp.promo) > 0 && num(sp.promo) < price ? round2(sp.promo) : null, fixed: price > 0 };
   }
   function strHash(s) { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+  // Preço em que um produto ligado sem preço gravado fica travado: o que já está no ar ou, se ainda não foi publicado, o sugerido de hoje.
+  const livePrices = () => { const m = {}; ((S.sitePub && S.sitePub.products) || []).forEach((x) => { m[x.id] = num(x.price); }); return m; };
+  const lockPriceOf = (p, live) => (live[p.id] > 0 ? live[p.id] : siteAutoPrice(p));
   function buildSitePublic() {
-    const cfg = siteCfg(), s = cfg.store, fail = 1 + num(set().failPct) / 100;
+    const cfg = siteCfg(), s = cfg.store, fail = 1 + num(set().failPct) / 100, live = livePrices();
     const products = S.products.filter((p) => (cfg.products[p.id] || {}).on).map((p) => {
-      const sp = cfg.products[p.id] || {}, pr = sitePriceOf(p, sp), f = p.filaments || [], vars = readyByVar(p.id, null);
+      const sp0 = cfg.products[p.id] || {}, sp = num(sp0.price) > 0 ? sp0 : Object.assign({}, sp0, { price: lockPriceOf(p, live) });
+      const pr = sitePriceOf(p, sp), f = p.filaments || [], vars = readyByVar(p.id, null);
       let base = '', colors = null, parts = null;
       if (f.length === 1) {
         base = f[0].filamentId;
@@ -852,18 +860,38 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     clearTimeout(pubTimer); pubAt = at;
     pubTimer = setTimeout(() => { pubTimer = null; publishSite(); }, at - Date.now());
   }
+  // Produto ligado sem preço gravado recebe o preço que já está no ar (ou o sugerido de hoje,
+  // se ainda não foi publicado) e fica travado nele. Assim compra de filamento, margem ou
+  // energia em Ajustes não mexem no preço do site.
+  async function lockSitePrices() {
+    const cfg = cloneSite(), live = livePrices(); let n = 0;
+    S.products.forEach((p) => {
+      const sp = cfg.products[p.id];
+      if (!sp || !sp.on || num(sp.price) > 0) return;
+      const v = lockPriceOf(p, live);
+      if (v > 0) { sp.price = round2(v); n++; }
+    });
+    if (!n) return false;
+    const { error } = await sb.from('docs').upsert({ id: 'site_config', coll: 'site', data: cfg, updated_by: ME.id, updated_at: new Date().toISOString() });
+    if (error) throw error;
+    S.siteCfg = cfg;
+    return true;
+  }
   async function publishSite() {
     if (pubBusy) { schedulePublish(); return; }
-    const snap = buildSitePublic();
-    if (S.sitePub && S.sitePub.hash === snap.hash) return;
-    pubBusy = true;
+    pubBusy = true; let changed = false;
     try {
-      snap.updatedAt = new Date().toISOString();
-      const { error } = await sb.from('docs').upsert({ id: 'site_public', coll: 'site', data: snap, updated_by: ME.id, updated_at: snap.updatedAt });
-      if (error) throw error;
-      S.sitePub = snap; pubErr = '';
-    } catch (e) { pubErr = 'Não foi possível atualizar o site agora. Tentaremos de novo.'; setTimeout(() => schedulePublish(), 30000); }
-    pubBusy = false; if (view === 'loja') scheduleRender();
+      changed = await lockSitePrices();
+      const snap = buildSitePublic();
+      if (!S.sitePub || S.sitePub.hash !== snap.hash) {
+        snap.updatedAt = new Date().toISOString();
+        const { error } = await sb.from('docs').upsert({ id: 'site_public', coll: 'site', data: snap, updated_by: ME.id, updated_at: snap.updatedAt });
+        if (error) throw error;
+        S.sitePub = snap; changed = true;
+      }
+      if (pubErr) { pubErr = ''; changed = true; }
+    } catch (e) { pubErr = 'Não foi possível atualizar o site agora. Tentaremos de novo.'; changed = true; setTimeout(() => schedulePublish(), 30000); }
+    pubBusy = false; if (changed && view === 'loja') scheduleRender();
   }
   async function checkSiteRpc() {
     if (mode !== 'cloud' || siteCheck) return; siteCheck = 'checking';
@@ -1020,21 +1048,23 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   }
   function siteProductDialog(p) {
     if (!p) return;
-    const cfg = cloneSite(), sp = Object.assign({ on: false, title: '', price: '', promo: '', tag: '', desc: '' }, cfg.products[p.id] || {}), auto = siteAutoPrice(p);
+    const cfg = cloneSite(), sp = Object.assign({ on: false, title: '', price: '', promo: '', tag: '', desc: '' }, cfg.products[p.id] || {}), auto = siteAutoPrice(p), cur = num(sp.price) > 0 ? round2(sp.price) : 0;
     openDlg('Produto no site',
-      '<div class="row" style="flex-wrap:nowrap"><span class="thumb" style="width:64px;height:64px">' + (p.photoId ? '<img src="' + esc(photoSrc(p.photoId)) + '" alt="">' : 'sem foto') + '</span><div style="min-width:0"><b>' + esc(p.name) + '</b><p class="hint">Preço automático do canal Site: ' + (auto ? brl(auto) : '—') + '</p></div></div>' +
+      '<div class="row" style="flex-wrap:nowrap"><span class="thumb" style="width:64px;height:64px">' + (p.photoId ? '<img src="' + esc(photoSrc(p.photoId)) + '" alt="">' : 'sem foto') + '</span><div style="min-width:0"><b>' + esc(p.name) + '</b><p class="hint">Sugerido hoje pelo custo e pela margem: ' + (auto ? brl(auto) : '—') + '</p></div></div>' +
       (isUrl(p.photoId) ? '' : '<div class="banner">Este produto não tem foto na nuvem. Coloque uma em Catálogo › Editar produto para ele aparecer com foto no site.</div>') +
       '<label class="row" style="gap:10px;flex-wrap:nowrap"><span class="switch"><input type="checkbox" id="sp-on"' + (sp.on ? ' checked' : '') + '><span></span></span>Disponível no site</label>' +
       '<div class="field"><label for="sp-title">Nome no site (opcional)</label><input class="in" id="sp-title" value="' + esc(sp.title || '') + '" placeholder="' + esc(p.name) + '" maxlength="80"></div>' +
-      '<div class="fg"><div class="field"><label for="sp-price">Preço no site (R$)</label><input class="in num" id="sp-price" inputmode="decimal" value="' + (num(sp.price) > 0 ? n1(sp.price, 2) : '') + '" placeholder="' + (auto ? n1(auto, 2) + ' (automático)' : 'informe o preço') + '"></div><div class="field"><label for="sp-promo">Preço promocional (R$)</label><input class="in num" id="sp-promo" inputmode="decimal" value="' + (num(sp.promo) > 0 ? n1(sp.promo, 2) : '') + '" placeholder="sem promoção"></div></div>' +
+      '<div class="fg"><div class="field"><label for="sp-price">Preço no site (R$)</label><input class="in num" id="sp-price" inputmode="decimal" value="' + (num(sp.price) > 0 ? n1(sp.price, 2) : '') + '" placeholder="' + (auto ? n1(auto, 2) + ' (sugerido)' : 'informe o preço') + '"></div><div class="field"><label for="sp-promo">Preço promocional (R$)</label><input class="in num" id="sp-promo" inputmode="decimal" value="' + (num(sp.promo) > 0 ? n1(sp.promo, 2) : '') + '" placeholder="sem promoção"></div></div>' +
+      '<p class="hint" style="margin-top:-6px">O preço do site só muda quando você muda aqui. Em branco, entra o sugerido de hoje e fica travado.' + (auto && cur && Math.abs(auto - cur) >= 0.01 ? ' <button type="button" class="btn sm ghost" id="sp-use" data-v="' + auto + '">Usar o sugerido (' + brl(auto) + ')</button>' : '') + '</p>' +
       '<div class="field"><label for="sp-tag">Selo na foto</label><select class="in" id="sp-tag">' + SITE_TAGS.map((t) => '<option value="' + esc(t) + '"' + (t === (sp.tag || '') ? ' selected' : '') + '>' + (t || 'Nenhum') + '</option>').join('') + '</select></div>' +
       '<div class="field"><label for="sp-desc">Descrição para o cliente</label><textarea class="in" id="sp-desc" style="min-height:96px;padding:10px" maxlength="800" placeholder="Medidas, para que serve, se dá para personalizar…">' + esc(sp.desc || '') + '</textarea></div>' +
       '<div class="field"><span class="lbl">Departamentos</span>' + (cfg.departments.length ? '<div class="pick-list" id="sp-deps" style="max-height:200px">' + cfg.departments.map((d) => '<label class="pick"><input type="checkbox" value="' + d.id + '"' + ((d.productIds || []).includes(p.id) ? ' checked' : '') + '><span>' + esc(d.name) + (d.active === false ? ' <span class="pill neutral">oculto</span>' : '') + '</span></label>').join('') + '</div>' : '<p class="hint">Crie departamentos na aba Departamentos.</p>') + '</div>',
       async () => {
-        const price = num($('#sp-price').value), promo = num($('#sp-promo').value);
-        if (promo > 0 && promo >= (price > 0 ? price : auto)) { toast('O preço promocional precisa ser menor que o preço normal'); return false; }
-        if ($('#sp-on').checked && !(price > 0) && !auto) { toast('Informe o preço no site'); return false; }
-        cfg.products[p.id] = { on: $('#sp-on').checked, title: $('#sp-title').value.trim(), price: price > 0 ? round2(price) : '', promo: promo > 0 ? round2(promo) : '', tag: $('#sp-tag').value, desc: $('#sp-desc').value.trim() };
+        const typed = num($('#sp-price').value), promo = num($('#sp-promo').value), on = $('#sp-on').checked;
+        const price = typed > 0 ? typed : (on || promo > 0) ? auto : 0;   // em branco: trava o sugerido de hoje
+        if ((on || promo > 0) && !(price > 0)) { toast('Informe o preço no site'); return false; }
+        if (promo > 0 && promo >= price) { toast('O preço promocional precisa ser menor que o preço normal'); return false; }
+        cfg.products[p.id] = { on, title: $('#sp-title').value.trim(), price: price > 0 ? round2(price) : '', promo: promo > 0 ? round2(promo) : '', tag: $('#sp-tag').value, desc: $('#sp-desc').value.trim() };
         $$('#sp-deps input').forEach((x) => { const d = cfg.departments.find((y) => y.id === x.value); if (!d) return; const has = (d.productIds || []).includes(p.id); if (x.checked && !has) d.productIds = (d.productIds || []).concat(p.id); if (!x.checked && has) d.productIds = d.productIds.filter((y) => y !== p.id); });
         await saveSite(cfg); toast('Produto atualizado no site'); return true;
       });
@@ -1065,15 +1095,17 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
   }
   function lojaProds(cfg) {
     let h = '<div class="cat-tools"><input class="in" id="loja-q" type="search" placeholder="Buscar produto" value="' + esc(lojaQ) + '" aria-label="Buscar produto"><label class="row" style="gap:6px;font-size:13px;flex-wrap:nowrap"><input type="checkbox" id="loja-only"' + (lojaOnly ? ' checked' : '') + ' style="width:18px;height:18px"> Só os que estão no site</label></div>';
-    h += '<p class="hint">Ligue o que pode ser vendido no site. O preço automático é o do canal Site com a margem do produto (a taxa do site em Ajustes está em ' + n1(set().site.payPct, 2) + '%; como o pagamento é por PIX, dá para zerar). Em Editar você fixa outro preço, cria promoção, escreve a descrição e escolhe os departamentos.</p>';
+    h += '<p class="hint">Ligue o que pode ser vendido no site. O preço fica travado: ao ligar, entra o sugerido do dia (custo + margem do produto no canal Site, com taxa de ' + n1(set().site.payPct, 2) + '% em Ajustes) e ele só muda quando você editar. Se o custo mudar, o novo sugerido aparece no produto para você decidir. Em Editar você muda o preço, cria promoção, escreve a descrição e escolhe os departamentos.</p>';
     if (!S.products.length) return h + empty('Nenhum produto cadastrado', 'Cadastre os produtos no Catálogo primeiro.', '<button class="btn primary" data-go="produtos">Ir para o catálogo</button>');
     const depsOf = (pid) => cfg.departments.filter((d) => (d.productIds || []).includes(pid)).map((d) => d.name);
     return h + '<div class="site-list" id="loja-list">' + S.products.slice().sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')).map((p) => {
-      const sp = cfg.products[p.id] || {}, on = !!sp.on, pr = sitePriceOf(p, sp), dn = depsOf(p.id);
+      const sp = cfg.products[p.id] || {}, on = !!sp.on, pr = sitePriceOf(p, sp), sug = siteAutoPrice(p), dn = depsOf(p.id);
+      const eff = pr.promo || pr.price;   // preço que o cliente paga hoje
+      const gap = pr.fixed && sug && Math.abs(sug - eff) >= 1 - 1e-9 ? '<span class="hint"' + (sug > eff ? ' style="color:var(--warn)">Margem abaixo da desejada: sugerido hoje ' : '>Sugerido hoje: ') + brl(sug) + '</span>' : '';
       const hide = (lojaQ && !p.name.toLowerCase().includes(lojaQ.toLowerCase())) || (lojaOnly && !on);
       return '<div class="site-row' + (on ? '' : ' off') + '" data-name="' + esc(p.name.toLowerCase()) + '" data-on="' + (on ? 1 : 0) + '"' + (hide ? ' hidden' : '') + '><span class="thumb">' + (p.photoId ? '<img src="' + esc(photoSrc(p.photoId)) + '" alt="">' : 'sem foto') + '</span>' +
-        '<div class="site-main"><b>' + esc(sp.title || p.name) + '</b><span class="hint">' + (dn.length ? esc(dn.join(', ')) : 'sem departamento') + (sp.tag ? ' · selo "' + esc(sp.tag) + '"' : '') + (readyStock(p.id).free > 0 ? ' · <span style="color:var(--good)">pronta entrega</span>' : '') + '</span>' + (isUrl(p.photoId) ? '' : '<span class="hint" style="color:var(--warn)">sem foto na nuvem</span>') + '</div>' +
-        '<div class="site-price">' + (pr.promo ? '<s>' + brl(pr.price) + '</s><b>' + brl(pr.promo) + '</b>' : '<b>' + (pr.price ? brl(pr.price) : '—') + '</b>') + '<small class="hint">' + (pr.auto ? 'automático' : 'fixo') + '</small></div>' +
+        '<div class="site-main"><b>' + esc(sp.title || p.name) + '</b><span class="hint">' + (dn.length ? esc(dn.join(', ')) : 'sem departamento') + (sp.tag ? ' · selo "' + esc(sp.tag) + '"' : '') + (readyStock(p.id).free > 0 ? ' · <span style="color:var(--good)">pronta entrega</span>' : '') + '</span>' + (isUrl(p.photoId) ? '' : '<span class="hint" style="color:var(--warn)">sem foto na nuvem</span>') + gap + '</div>' +
+        '<div class="site-price">' + (pr.fixed ? (pr.promo ? '<s>' + brl(pr.price) + '</s><b>' + brl(pr.promo) + '</b>' : '<b>' + brl(pr.price) + '</b>') + '<small class="hint">fixo</small>' : '<b>' + (sug ? brl(sug) : '—') + '</b><small class="hint">sugerido</small>') + '</div>' +
         '<label class="switch" title="Mostrar no site"><input type="checkbox" data-site-on="' + p.id + '"' + (on ? ' checked' : '') + ' aria-label="Mostrar ' + esc(p.name) + ' no site"><span></span></label><button class="btn sm" data-site-prod="' + p.id + '">Editar</button></div>';
     }).join('') + '</div>';
   }
@@ -2218,6 +2250,7 @@ Resources:`;for(let t of c){if(!t||typeof t!=`string`)throw Error(`@supabase/aut
     if (ds.siteProd) return siteProductDialog(byId('products', ds.siteProd));
     if (ds.sitePix) return pixDialog(byId('orders', ds.sitePix));
     if (ds.sitePaid) return markSitePaid(byId('orders', ds.sitePaid));
+    if (t.id === 'sp-use') { const i = $('#sp-price'); if (i) { i.value = n1(num(ds.v), 2); i.focus(); } return; }
     if (t.id === 'loja-copy') { const u = lojaUrl(); try { await navigator.clipboard.writeText(u); toast('Link da loja copiado'); } catch (er) { toast(u); } return; }
     if (t.id === 'ls-banner-rm') { lojaUp.banner = ''; lojaDirty = true; const pv = $('#ls-banner-prev'); if (pv) pv.textContent = 'Sem foto: o título fica em destaque'; t.hidden = true; return; }
     if (t.id === 'ls-notify') { if (!('Notification' in window)) { toast('Este navegador não mostra avisos'); return; } let r = 'default'; try { r = await Notification.requestPermission(); } catch (er) {} t.textContent = r === 'granted' ? 'Avisos ligados neste aparelho' : 'Avisos bloqueados no navegador'; return; }
