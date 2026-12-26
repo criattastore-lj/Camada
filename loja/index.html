@@ -298,6 +298,29 @@ dialog.drawer { width: min(470px, 100vw); height: 100%; max-height: 100%; margin
 .skel { background: linear-gradient(90deg, #E1E6EF, #EEF1F7, #E1E6EF); background-size: 200% 100%; border-radius: var(--r-card); animation: sk 1.2s linear infinite; }
 @keyframes sk { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
+/* Topo novo: peça 3D imprimindo */
+.hero.h3d { background: radial-gradient(120% 90% at 80% 30%, #24467f 0, #16315D 45%, #0f2447 100%); color: #fff; position: relative; overflow: hidden; padding: 0; }
+.hero.h3d::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(180deg, rgba(255,255,255,.035) 0 2px, transparent 2px 7px); pointer-events: none; }
+.hero.h3d .wrap { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 22px 0 30px; position: relative; z-index: 1; }
+@media (min-width: 860px) { .hero.h3d .wrap { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 28px; padding: 40px 0 48px; } }
+.hero.h3d .kick { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; color: var(--tag); margin: 0 0 12px; }
+.hero.h3d .kick i { width: 10px; height: 10px; border-radius: 50%; background: var(--tag); box-shadow: 0 0 0 4px rgba(242,201,76,.22); animation: h3blink 1.4s ease-in-out infinite; }
+@keyframes h3blink { 50% { opacity: .35; } }
+.hero.h3d .layers { background: repeating-linear-gradient(180deg, #fff 0 3px, #cdd6ea 3px 4px); -webkit-background-clip: text; background-clip: text; }
+.hero.h3d p.lead { color: #d6deef; }
+.hero.h3d .btn { border-color: rgba(255,255,255,.35); background: transparent; color: #fff; }
+.hero.h3d .btn.dark { background: var(--tag); border-color: var(--tag); color: #0f2447; }
+.h3-stage { position: relative; aspect-ratio: 1 / 1; max-height: min(78vh, 560px); width: 100%; justify-self: center; touch-action: pan-y; cursor: grab; }
+.h3-stage canvas { width: 100% !important; height: 100% !important; display: block; }
+.h3-hud { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: none; }
+.h3-count { font: 600 13px var(--f-body); color: #d6deef; background: rgba(15,36,71,.6); border-radius: 99px; padding: 4px 12px; }
+.h3-count b { color: #fff; font-variant-numeric: tabular-nums; }
+.h3-sw { display: flex; gap: 8px; pointer-events: auto; background: rgba(15,36,71,.6); padding: 6px 8px; border-radius: 99px; align-items: center; }
+.h3-sw span { font-size: 13px; font-weight: 600; color: #d6deef; padding: 0 4px; }
+.h3-sw button { width: 32px; height: 32px; border-radius: 50%; border: 2px solid rgba(255,255,255,.5); cursor: pointer; padding: 0; }
+.h3-sw button[aria-pressed="true"] { border-color: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.35); }
+.h3-hint { position: absolute; top: 8px; right: 8px; font-size: 12px; font-weight: 600; color: #d6deef; background: rgba(15,36,71,.6); border-radius: 99px; padding: 4px 10px; transition: opacity .4s; }
+@media (prefers-reduced-motion: reduce) { .hero.h3d .kick i { animation: none; } }
 </style>
 </head>
 <body>
@@ -427,6 +450,7 @@ window.LOJA_CONFIG = {
     else if (rt.r === 'pedido' && LAST) app.innerHTML = vConfirm();
     else app.innerHTML = vHome();
     renderBar();
+    mountHero3d();
     // Título "imprimindo" camada por camada, só na primeira abertura; se a tela redesenhar no meio, continua de onde estava.
     var title = $('.hero .layers');
     if (title && rt.r === '' && CAT && CAT.products) {
@@ -470,12 +494,81 @@ window.LOJA_CONFIG = {
   function vNotReady() {
     return '<section class="hero"><div class="wrap"><div><h1 class="layers">Loja em preparação</h1><p class="lead">' + (loadErr ? esc(loadErr) : 'Estamos montando o catálogo. Volte daqui a pouco.') + '</p>' + (loadErr ? '<div class="ctas"><button class="btn dark" type="button" data-reload="1">Tentar de novo</button></div>' : '') + '</div></div></section>';
   }
+  // Topo com a peça 3D imprimindo (three.js carregado só na página inicial)
+  var H3 = null;
+  function hero3dStop() { if (H3) { cancelAnimationFrame(H3.raf); if (H3.ro) H3.ro.disconnect(); if (H3.io) H3.io.disconnect(); try { H3.r.dispose(); } catch (e) {} H3 = null; } }
+  function mountHero3d() {
+    var stage = document.getElementById('hero3d');
+    if (!stage) { hero3dStop(); return; }
+    if (H3 && H3.stage === stage) return;
+    hero3dStop();
+    if (window.THREE) return initHero3d(stage);
+    if (document.getElementById('three-js')) return;
+    var s = document.createElement('script'); s.id = 'three-js'; s.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
+    s.onload = function () { var st = document.getElementById('hero3d'); if (st) initHero3d(st); };
+    document.head.appendChild(s);
+  }
+  function initHero3d(stage) {
+    var T = window.THREE, ok = false;
+    try { ok = !!T && !!document.createElement('canvas').getContext('webgl'); } catch (e) {}
+    if (!ok) return;
+    var countEl = stage.querySelector('.h3-count'), hint = stage.querySelector('.h3-hint'), sw = stage.querySelector('.h3-sw');
+    var colors = [['Amarelo', '#F2C94C'], ['Roxo', '#7244B0'], ['Rosa', '#d173d1'], ['Branco', '#f4f4f4'], ['Verde', '#458228']], color = colors[0][1];
+    var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    function swatches() { sw.innerHTML = '<span>Cor</span>' + colors.map(function (c) { return '<button type="button" aria-label="' + c[0] + '" aria-pressed="' + (c[1] === color) + '" data-h3c="' + c[1] + '" style="background:' + c[1] + '"></button>'; }).join(''); }
+    swatches();
+    var r = new T.WebGLRenderer({ antialias: true, alpha: true }); r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    r.domElement.setAttribute('role', 'img'); r.domElement.setAttribute('aria-label', 'Peça em 3D sendo impressa camada por camada. Arraste para girar.');
+    stage.insertBefore(r.domElement, stage.firstChild);
+    var scene = new T.Scene(), cam = new T.PerspectiveCamera(32, 1, 0.1, 100); cam.position.set(0, 5.2, 9.2); cam.lookAt(0, 1.25, 0);
+    scene.add(new T.HemisphereLight(0xdfe7ff, 0x1a2c55, 0.9)); var d1 = new T.DirectionalLight(0xffffff, 0.95); d1.position.set(4, 8, 5); scene.add(d1); var d2 = new T.DirectionalLight(0xb8a0ff, 0.35); d2.position.set(-5, 3, -4); scene.add(d2);
+    var world = new T.Group(); scene.add(world);
+    var bed = new T.Mesh(new T.BoxGeometry(5.2, 0.18, 5.2), new T.MeshStandardMaterial({ color: 0x2a2d36, roughness: .55, metalness: .2 })); bed.position.y = -0.09; world.add(bed);
+    var plate = new T.Mesh(new T.BoxGeometry(4.9, 0.03, 4.9), new T.MeshStandardMaterial({ color: 0x7244B0, roughness: .35, metalness: .15 })); plate.position.y = 0.015; world.add(plate);
+    var grid = new T.GridHelper(4.9, 14, 0x9b7fd0, 0x8a6cc4); grid.position.y = 0.032; grid.material.transparent = true; grid.material.opacity = .35; world.add(grid);
+    var N = 96, LH = 0.026, PTS = 72;
+    function ring(rad, tw, p) { var out = []; for (var k = 0; k < PTS; k++) { var a = k / PTS * Math.PI * 2, c = Math.cos(a), si = Math.sin(a), q = Math.pow(Math.pow(Math.abs(c), p) + Math.pow(Math.abs(si), p), -1 / p); out.push(new T.Vector2(c * q * rad, si * q * rad).rotateAround(new T.Vector2(), tw)); } return out; }
+    var mats = [new T.MeshStandardMaterial({ roughness: .5 }), new T.MeshStandardMaterial({ roughness: .6 })], glow = new T.MeshBasicMaterial({ color: 0xF2C94C });
+    function setColor(h) { var c = new T.Color(h); mats[0].color.copy(c); mats[1].color.copy(c).multiplyScalar(.86); glow.color.copy(c); }
+    var layers = [];
+    for (var i = 0; i < N; i++) { var t = i / (N - 1), rad = 0.95 + 0.42 * Math.sin(t * Math.PI * 0.9) - 0.12 * t, tw = t * Math.PI * 0.55;
+      var outer = ring(rad, tw, 3.2), inner = ring(rad - 0.1, tw, 3.2); var sh = new T.Shape(outer); sh.holes.push(new T.Path(inner.reverse()));
+      var g = new T.ExtrudeGeometry(sh, { depth: LH, bevelEnabled: false, curveSegments: 1 }); g.rotateX(-Math.PI / 2);
+      var m = new T.Mesh(g, mats[i % 2]); m.position.y = 0.03 + i * LH; m.visible = false; world.add(m); layers.push({ m: m, outer: outer }); }
+    var base = new T.Mesh(new T.ShapeGeometry(new T.Shape(ring(0.95, 0, 3.2))), mats[0]); base.rotation.x = -Math.PI / 2; base.position.y = 0.032; world.add(base);
+    var nozzle = new T.Group(), body = new T.Mesh(new T.BoxGeometry(0.5, 0.34, 0.5), new T.MeshStandardMaterial({ color: 0x1d1f26, roughness: .4, metalness: .4 })); body.position.y = 0.42;
+    var fan = new T.Mesh(new T.CylinderGeometry(0.14, 0.14, 0.05, 20), new T.MeshStandardMaterial({ color: 0x7244B0 })); fan.rotation.z = Math.PI / 2; fan.position.set(0.26, 0.42, 0);
+    var tip = new T.Mesh(new T.ConeGeometry(0.08, 0.2, 16), new T.MeshStandardMaterial({ color: 0xd4a64a, metalness: .7, roughness: .3 })); tip.rotation.x = Math.PI; tip.position.y = 0.16;
+    var dot = new T.Mesh(new T.SphereGeometry(0.035, 10, 10), glow); dot.position.y = 0.04; nozzle.add(body, fan, tip, dot); world.add(nozzle);
+    var rail = new T.Mesh(new T.BoxGeometry(5.6, 0.1, 0.12), new T.MeshStandardMaterial({ color: 0x3a3f4c, metalness: .5, roughness: .4 })); world.add(rail);
+    setColor(color);
+    var layer = 0, prog = 0, yaw = -0.5, drag = null, last = performance.now(), hold = 0, shown = true, perLayer = 0.09;
+    if (reduce) { layer = N; layers.forEach(function (l) { l.m.visible = true; }); }
+    H3 = { stage: stage, r: r, raf: 0 };
+    function resize() { var w = stage.clientWidth, h = stage.clientHeight; if (!w || !h) return; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
+    if (window.ResizeObserver) { H3.ro = new ResizeObserver(resize); H3.ro.observe(stage); } resize();
+    if (window.IntersectionObserver) { H3.io = new IntersectionObserver(function (es) { shown = es[0].isIntersecting; }); H3.io.observe(stage); }
+    stage.addEventListener('pointerdown', function (e) { drag = { x: e.clientX, y: e.clientY, yaw: yaw, dir: null }; if (hint) hint.style.opacity = 0; });
+    window.addEventListener('pointermove', function (e) { if (!drag) return; var dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (!drag.dir && Math.abs(dx) + Math.abs(dy) > 6) drag.dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; if (drag.dir === 'x') yaw = drag.yaw + dx * 0.012; });
+    window.addEventListener('pointerup', function () { drag = null; }); window.addEventListener('pointercancel', function () { drag = null; });
+    sw.addEventListener('click', function (e) { var b = e.target.closest('[data-h3c]'); if (!b) return; color = b.getAttribute('data-h3c'); swatches(); setColor(color); if (!reduce) { layer = 0; prog = 0; hold = 0; layers.forEach(function (l) { l.m.visible = false; }); } });
+    function frame(now) {
+      if (!H3 || H3.r !== r) return; H3.raf = requestAnimationFrame(frame);
+      var dt = Math.min(.05, (now - last) / 1000); last = now; if (!shown) return;
+      if (!drag && !reduce) yaw += dt * 0.25; world.rotation.y = yaw;
+      if (!reduce) { if (layer < N) { prog += dt / perLayer; while (prog >= 1 && layer < N) { layers[layer].m.visible = true; layer++; prog -= 1; } } else { hold += dt; if (hold > 3) { layer = 0; prog = 0; hold = 0; layers.forEach(function (l) { l.m.visible = false; }); } } }
+      var L = Math.min(layer, N - 1), o = layers[L].outer, k = Math.floor((layer < N ? prog : 0) * o.length) % o.length, p = o[k];
+      var ny = 0.03 + Math.min(layer, N) * LH + 0.02; nozzle.position.set(p.x, ny, -p.y); rail.position.set(0, ny + 0.6, -p.y); nozzle.visible = layer < N; rail.visible = layer < N;
+      if (countEl) countEl.innerHTML = layer < N ? 'Camada <b>' + Math.min(layer + 1, N) + '</b> de ' + N : '<b>Pronta</b>, tire da mesa';
+      r.render(scene, cam);
+    }
+    H3.raf = requestAnimationFrame(frame);
+  }
   function hero() {
-    var s = store(), pics = s.banner ? [] : products().filter(function (p) { return p.photo; }).sort(function (a, b) { return (b.ready ? 1 : 0) - (a.ready ? 1 : 0); }).slice(0, 3);
-    if (pics.length < 3) pics = [];
-    return '<section class="hero"><div class="wrap' + (s.banner || pics.length ? ' with-img' : '') + '"><div><h1 class="layers">' + esc(s.heroTitle || 'Peças em 3D feitas para você') + '</h1>' + (s.heroText ? '<p class="lead">' + esc(s.heroText) + '</p>' : '') +
+    var s = store();
+    return '<section class="hero h3d"><div class="wrap"><div><p class="kick"><i></i>Imprimindo agora na ' + esc(s.name || 'Criatta Shop') + '</p><h1 class="layers">' + esc(s.heroTitle || 'Peças em 3D feitas para você') + '</h1>' + (s.heroText ? '<p class="lead">' + esc(s.heroText) + '</p>' : '') +
       '<div class="ctas">' + ((CAT.departments || []).length ? '<button class="btn dark" type="button" data-scroll="departamentos">Ver departamentos</button>' : '<button class="btn dark" type="button" data-scroll="produtos">Ver produtos</button>') + '<a class="btn" href="#/projeto">Criar meu projeto</a></div></div>' +
-      (s.banner ? '<div class="hero-img"><img src="' + esc(s.banner) + '" alt="" fetchpriority="high"></div>' : pics.length ? '<div class="hero-mosaic" aria-hidden="true">' + pics.map(function (p) { return '<img src="' + esc(p.photo) + '" alt="" data-ph="' + esc(p.name) + '">'; }).join('') + '</div>' : '') + '</div></section>';
+      '<div class="h3-stage" id="hero3d"><span class="h3-hint">Arraste para girar</span><div class="h3-hud"><span class="h3-count">Camada <b>1</b> de 96</span><div class="h3-sw" role="group" aria-label="Cor do filamento"></div></div></div></div></section>';
   }
   function depCard(d) {
     var n = (d.productIds || []).filter(P).length;
